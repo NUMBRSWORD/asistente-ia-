@@ -1,0 +1,63 @@
+name: CI - Tests del Asistente IA
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'supabase/**'
+  push:
+    branches: [main]
+    paths:
+      - 'supabase/**'
+
+jobs:
+  test-migraciones:
+    name: Validar migraciones + pgTAP
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Instalar Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Levantar Supabase local (Postgres + extensiones)
+        run: supabase start
+
+      - name: Aplicar migraciones locales
+        run: supabase db reset
+
+      - name: Ejecutar suite de tests pgTAP
+        run: supabase test db
+
+      - name: Detener Supabase local
+        if: always()
+        run: supabase stop
+
+  deploy-produccion:
+    name: Deploy a producción (solo en main, tras pasar tests)
+    needs: test-migraciones
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    environment: produccion
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Instalar Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Vincular proyecto de producción
+        run: supabase link --project-ref "$SUPABASE_PROJECT_REF"
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+
+      - name: Aplicar migraciones a producción
+        run: supabase db push
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}

@@ -1,0 +1,14 @@
+project_id = "asistente-ia"
+
+[db]
+port = 54322
+major_version = 17
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public", "asistente"]
+
+[studio]
+enabled = true
+port = 54323

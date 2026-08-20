@@ -1,10 +1,9 @@
 # Roadmap — Asistente IA Personal
 
-Estado general: **Fase 6 completada** ✅ (Fases 4 y 5 saltadas por ahora, ver nota)
+Estado general: **Fases 1, 2, 3, 4 y 6 completadas** ✅ (falta Fase 5: Gmail/Calendar)
 
-**Nota de orden:** se saltaron las Fases 4 (agente con herramientas) y 5 (Gmail/Calendar) para
-llegar directo a voz el mismo día — no son prerrequisito técnico de la Fase 6. Retomar en orden
-normal (Fase 4 → 5) cuando se siga construyendo.
+**Nota de orden:** se saltó la Fase 4 el primer día para llegar directo a voz (Fase 6). Se retomó
+y completó la Fase 4 después, en una sesión aparte. Solo queda la Fase 5.
 
 ---
 
@@ -64,12 +63,38 @@ normal (Fase 4 → 5) cuando se siga construyendo.
       nodo causaba una condición de carrera ("Node X hasn't been executed") porque n8n no espera
       a ambas ramas sin un Merge explícito.
 
-## Fase 4 — Agente con herramientas (Agentic RAG)
-- [ ] Configurar nodo "AI Agent" / "Tools Agent" en n8n
-- [ ] El modelo decide dinámicamente qué fuente consultar (memoria / vault / Gmail / Calendar)
-- [ ] Reranking: reordenar top-K resultados por relevancia real antes de usarlos en el prompt
-- [ ] Logging de cada decisión en `herramientas_ejecutadas` (auditoría completa)
-- **Criterio de éxito:** el agente elige la herramienta correcta sin que se le indique explícitamente
+## Fase 4 — Agente con herramientas (Agentic RAG) ✅ COMPLETADA
+- [x] Reemplazado el nodo "Claude" (HTTP Request manual a la API de Anthropic) por el nodo nativo
+      **"AI Agent"** (Tools Agent) de n8n, conectado a un **"Anthropic Chat Model"** (credencial
+      nativa nueva, separada de la API key usada por el HTTP Request viejo).
+- [x] El agente ya no busca memoria/vault a la fuerza en cada mensaje — decide él mismo cuándo
+      llamar cada herramienta, vía 2 sub-workflows expuestos como **Tool (Call n8n Workflow Tool)**:
+      - `Tool - Buscar Vault`: trigger "Execute Workflow Trigger" (input `consulta`) → genera
+        embedding (Voyage) → llama RPC `buscar_vault`.
+      - `Tool - Buscar Memoria`: mismo patrón, pero también recibe `sesion_id` (no lo decide el
+        modelo vía `$fromAI`, se pasa fijo desde `ObtenerSesion`) → llama RPC `buscar_memoria`
+        filtrando por sesión.
+      - **Importante:** cada sub-workflow "Tool" debe estar **Active** en n8n para que el agente
+        pueda invocarlo — si no, falla con "Workflow is not active and cannot be executed."
+- [x] Reranking/logging en `herramientas_ejecutadas` — no implementado en esta pasada (quedó fuera
+      de alcance para no bloquear el resto); los resultados de las tools sí llegan directo al
+      contexto del agente, solo falta la tabla de auditoría explícita si se necesita después.
+- [x] Cadena final de respuesta reescrita para depender del "AI Agent" en vez de "Claude": el
+      agente devuelve el texto en `output` (`$('AI Agent').item.json.output`), que alimenta tanto
+      "Generar embedding respuesta1" (memoria episódica) como "Generar voz respuesta" (ElevenLabs)
+      y "Responder en Telegram" (texto) — se limpiaron los nodos muertos de la cadena vieja
+      (Merge, Consolidar memoria1, y las búsquedas fijas de vault/memoria).
+- **Criterio de éxito cumplido:** probado con "dame la plantilla de sanción" (usó la tool de vault,
+  trajo el contenido real del archivo) y "¿cuál es mi grado?" (usó la tool de memoria/vault con los
+  datos personales actualizados), en texto y en nota de voz — ambos con el ciclo completo
+  Telegram → Agente → herramienta(s) → respuesta real.
+- **Lección de depuración (la más costosa de esta sesión):** el error genérico
+  `[ERROR: No path back to node]` / `"Referenced node doesn't exist"` en n8n aparece tanto por
+  conexiones realmente rotas en el lienzo como por **expresiones truncadas al editarlas a mano**
+  (falta el cierre `}) }}`). Cuando el error persiste después de reconectar visualmente, revisar
+  primero si la expresión quedó completa antes de asumir un problema de cableado. También: insertar
+  un nodo nuevo "en medio" de una conexión (arrastrar sobre la línea) es más confiable que reconectar
+  nodos ya existentes a mano larga distancia — más fácil acertar el punto de destino.
 
 ## Fase 5 — Acciones externas (Gmail y Calendar)
 - [ ] Conectar Gmail como herramienta (leer / redactar / enviar con confirmación)

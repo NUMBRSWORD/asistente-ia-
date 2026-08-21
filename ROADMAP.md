@@ -6,6 +6,41 @@ Estado general: **Fases 1, 2, 3, 4, 5 y 6 completadas** ✅ — roadmap original
 y completó la Fase 4 en una sesión aparte, y la Fase 5 (Gmail/Calendar/Drive/Tasks/Sheets/Contacts)
 el mismo día que la migración a n8n Cloud.
 
+## Pendiente conocido: "Workflow is not active" intermitente en n8n Cloud ⚠️
+
+Los nodos **"Call 'Tool - Buscar Vault'"** y **"Call 'Tool - Buscar Memoria'"** (tipo
+`@n8n/n8n-nodes-langchain.toolWorkflow`, que llaman a los sub-workflows de herramientas) fallan de
+forma **intermitente** con `"Workflow is not active and cannot be executed."`, a pesar de que el
+sub-workflow referenciado sí está publicado ("Published") y activo — confirmado revisando la lista
+de Workflows en n8n Cloud directamente, no solo el mensaje de error.
+
+**No se logró resolver de forma permanente hoy**, pese a probar varias vías:
+- Reactivar/republicar el sub-workflow varias veces (sin efecto duradero).
+- Duplicarlo para forzar un estado interno "limpio" (`Tool - Buscar Vault 2`, `Tool - Buscar
+  Memoria 2`) — funcionó las primeras llamadas, volvió a fallar después.
+- Cambiar `Source` de `Database` a **`Define Below`** (pegar el JSON del sub-workflow embebido
+  directo en el nodo, vía `Ctrl+A` → `Ctrl+C` en el lienzo del sub-workflow y `Ctrl+V` en el campo
+  `Workflow JSON`, truco útil para copiar workflows completos sin exportar archivo) — tampoco
+  eliminó el problema del todo, y además reseteó los `Workflow Inputs` (`consulta`, `sesion_id`),
+  que hubo que rellenar de nuevo con `$fromAI(...)` tras el cambio.
+- Volver a `Database` con las tools duplicadas — mismo patrón intermitente: a veces responde bien
+  con datos reales del vault/memoria, a veces falla con `"Workflow is not active..."` o
+  `"The workflow did not return a response"`, incluso en llamadas consecutivas.
+
+**Conclusión de hoy:** parece un bug genuino de la plataforma n8n Cloud (versión 2.36.5) con el
+nodo `@n8n/n8n-nodes-langchain.toolWorkflow` bajo ciertas condiciones, no un error de
+configuración — las herramientas nativas de Google (Gmail, Calendar, Drive, Tasks, Sheets,
+Contacts) nunca tuvieron este problema, solo los 2 sub-workflows custom de vault/memoria que usan
+ese tipo de nodo. **Mitigación de hoy:** el agente no se rompe cuando falla — cae a una respuesta
+razonable (a veces con contenido genérico inventado en vez del real, otras veces simplemente sin
+usar el dato) en vez de un error visible para el usuario.
+
+**Para retomar:** considerar reconstruir estas 2 herramientas con un patrón distinto que no
+dependa de `toolWorkflow` — por ejemplo, un **"HTTP Request Tool"** directo si se logra resolver
+en una sola llamada (posiblemente moviendo la generación del embedding a una función de Postgres
+con `pg_net`, para que el RPC `buscar_vault`/`buscar_memoria` haga todo internamente y la
+herramienta del agente sea una sola petición HTTP sin pasar por otro workflow de n8n.
+
 ## Ingesta Vault migrada a Google Drive (2026-08-21) ✅
 
 El workflow "Asistente IA - Ingesta Vault" ya no depende del PC — se reemplazó la lectura de

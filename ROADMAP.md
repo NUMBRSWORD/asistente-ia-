@@ -6,10 +6,48 @@ Estado general: **Fases 1, 2, 3, 4, 5 y 6 completadas** ✅ — roadmap original
 y completó la Fase 4 en una sesión aparte, y la Fase 5 (Gmail/Calendar/Drive/Tasks/Sheets/Contacts)
 el mismo día que la migración a n8n Cloud.
 
-**Pendiente aparte, no es parte del roadmap original:** el workflow "Asistente IA - Ingesta Vault"
-sigue leyendo el vault de una carpeta local del PC (`C:\ObsidianVault`), que no existe desde n8n
-Cloud — hay que reemplazar el nodo "Leer archivos del vault" por uno de Google Drive (API ya
-habilitada y credencial ya conectada hoy) para que la ingesta funcione sin depender del PC.
+## Ingesta Vault migrada a Google Drive (2026-08-21) ✅
+
+El workflow "Asistente IA - Ingesta Vault" ya no depende del PC — se reemplazó la lectura de
+`C:\ObsidianVault` (carpeta local) por una cadena de nodos de Google Drive:
+
+- [x] **"Search files and folders"** (Google Drive) — busca por nombre de archivo (`Search Query:
+      .md`) en **todo el Drive**, no por carpeta. Se probó filtrar por `Folder` (ID de la carpeta
+      raíz del vault), pero ese filtro de n8n **no busca en subcarpetas** (solo hijos directos),
+      así que se descartó — con 6+ subcarpetas en el vault, se perdían casi todos los archivos.
+- [x] **"Download file"** — descarga el contenido de cada archivo encontrado. El campo `File`
+      debe estar en modo **"By URL"**, no "By ID": aunque se le pase un ID válido vía expresión
+      (`{{ $json.id }}`), el modo "By ID" de este nodo espera literalmente una URL y falla con
+      "File parameter's value is invalid" — hay que construir la URL manualmente:
+      `{{ 'https://drive.google.com/file/d/' + $json.id + '/view' }}`.
+- [x] **"Extraer texto"** (Extract From Text File) — sin cambios, sigue igual que antes.
+- [x] **"Trocear archivos"** (Code) — reescrito para leer de `$('Search files and folders').all()`
+      en vez de `$('Leer archivos del vault').all()`, y el nombre de archivo ahora sale de
+      `original.json.name` (metadata de Drive) en vez de `original.binary.data.fileName`
+      (ya no hay binario de disco). También se agregaron 2 arreglos:
+      - **Sanitizar texto:** `.replace(/\u0000/g, '')` sobre el contenido extraído — un archivo
+        traía un carácter nulo que Postgres rechazaba (`22P05 unsupported Unicode escape sequence`).
+      - **`ruta_archivo` único:** ahora es `<Drive file ID>_<nombre>` en vez de solo `<nombre>` —
+        al buscar en todo el Drive (no solo la carpeta del vault) aparecen archivos de otros
+        proyectos con el mismo nombre (ej. dos `README.md` distintos), y usar solo el nombre
+        causaba `ON CONFLICT DO UPDATE command cannot affect row a second time` al chocar en el
+        mismo INSERT en lote.
+- [x] **Filtro de ruido:** como la búsqueda es en todo el Drive (no solo la carpeta del vault),
+      trae de vuelta archivos de otros proyectos (el propio repo de este asistente sincronizado en
+      Drive: `README.md`, `ROADMAP.md`, `IMPLEMENTACION*.md`, `arquitectura.md`) y hasta archivos
+      no relacionados (`.doc`, `.mp3`). Se probó un nodo **"Filter"** dedicado entre Search y
+      Download con condiciones "does not contain" — **sus condiciones no se guardaban de forma
+      confiable en la UI** (se reseteaban solas más de una vez). Se resolvió moviendo la exclusión
+      directo al código de "Trocear archivos" (lista `excluidos = ['README', 'ROADMAP',
+      'IMPLEMENTACION', 'arquitectura']`, con `.includes()` sobre el nombre en minúsculas) — mucho
+      más confiable que la interfaz visual del nodo Filter para este caso.
+- [x] Limpieza de datos: se borraron manualmente (SQL directo) las filas que ya se habían colado
+      en `vault_embeddings` y `vault_ingesta_control` antes de que el filtro quedara bien puesto.
+- **Estado final verificado:** 11 archivos únicos del vault real, 14 chunks, sin ruido de otros
+  proyectos — confirmado con consulta SQL directa, no solo por la ejecución en verde en n8n.
+- **Nota para el futuro:** si se agregan más carpetas nuevas al repo de este mismo proyecto en
+  Drive con archivos `.md` de nombres genéricos, puede que se cuelen de nuevo — revisar la lista
+  `excluidos` en "Trocear archivos" si eso pasa.
 
 ## Migración de infraestructura: n8n local (Docker) → n8n Cloud (2026-08-21)
 

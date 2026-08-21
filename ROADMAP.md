@@ -37,6 +37,14 @@ y completó la Fase 4 después, en una sesión aparte. Solo queda la Fase 5.
 - **Nota técnica:** el umbral de similitud de `buscar_memoria`/`buscar_vault` se bajó de 0.7 a 0.4 —
   0.7 era demasiado estricto para preguntas cortas cotidianas (ej. "mi color favorito" vs el mensaje
   original con el dato dio 0.59 de similitud y se descartaba). Ajustar si hay demasiado ruido/pocos recuerdos.
+- **Deuda técnica verificada (2026-08-21):** existe la función `asistente.guardar_memoria()` (con
+  lógica real de deduplicación: marca `vigente = false` los recuerdos del usuario muy parecidos
+  antes de insertar uno nuevo), pero el nodo real "Guardar en memoria_episodica1" **no la llama** —
+  hace un INSERT directo en bloque (array de 2 filas: usuario + asistente) por `/rest/v1/memoria_episodica`,
+  sin pasar por la RPC. Resultado: la deduplicación existe en la base de datos pero está inactiva en
+  producción, los recuerdos contradictorios se acumulan sin invalidarse. Pendiente decidir: reescribir
+  el nodo para llamar la RPC (una llamada por fila, ya no en bloque), o aceptar el INSERT directo y
+  borrar la función si no se va a usar.
 
 ## Fase 3 — Vault de Obsidian como RAG separado ✅ COMPLETADA
 - [x] Script/flujo de ingesta: lee `.md` (copia local en `C:\ObsidianVault`, sincronizada desde
@@ -96,11 +104,53 @@ y completó la Fase 4 después, en una sesión aparte. Solo queda la Fase 5.
   un nodo nuevo "en medio" de una conexión (arrastrar sobre la línea) es más confiable que reconectar
   nodos ya existentes a mano larga distancia — más fácil acertar el punto de destino.
 
+### Fase 3B — Ingesta de audio (clases grabadas) al vault
+Extensión del mismo flujo de ingesta: si el archivo detectado en el vault es de audio (grabado con
+la grabadora del celular, o con OBS Studio en la PC) en vez de `.md`, se transcribe antes de generar
+embeddings, y el resultado se guarda como nota normal del vault.
+- [ ] Grabar clase (celular o OBS Studio en PC) → guardar el audio en una carpeta del vault en
+      Drive (ej. `Vault/Audios/`)
+- [ ] El flujo de ingesta detecta archivos de audio nuevos junto con los `.md`
+- [ ] Si el audio es largo (una clase puede durar 1-2+ horas), trocear el audio en segmentos antes
+      de mandarlo a Whisper — la mayoría de APIs de transcripción tienen límite de tamaño por
+      archivo (ej. ~25MB), así que audio de clases completas normalmente necesita dividirse en
+      partes de ~10-15 min antes de transcribir, y luego unir el texto resultante
+- [ ] Transcripción completa vía Whisper
+- [ ] El agente genera un resumen estructurado (temas, puntos clave, fecha, curso)
+- [ ] Se crea una nota nueva `.md` en el vault con: resumen + transcripción completa, y entra al
+      mismo pipeline de embeddings del vault (queda buscable como cualquier otra nota)
+- **Criterio de éxito:** grabar una clase de la universidad, preguntarle luego "¿qué entendiste de
+  tal punto de la clase de hoy?" y que responda citando lo que realmente se dijo
+
+### Fase 3C — El vault como puente entre el bot y Claude.ai
+Como el bot (Telegram) y Claude.ai (chat de navegador) no comparten memoria entre sí, el vault de
+Obsidian puede actuar como punto de encuentro común: lo que el bot registra queda en el vault, y
+Claude.ai puede leer ese mismo vault vía el conector de Google Drive.
+- [ ] Activar el conector de Google Drive en Claude.ai, apuntando a la misma carpeta de Drive que
+      sincroniza el vault
+- [ ] Confirmar que Claude.ai puede leer notas creadas por el bot sin fricción
+- [ ] Definir convención de carpetas para que ambos "lados" sepan dónde escribir/leer sin pisarse
+- **Criterio de éxito:** registrar algo en el bot por Telegram, y en la misma tarde poder pedirle a
+  Claude.ai que use esa misma información sin tener que pegarla manualmente
+
 ## Fase 5 — Acciones externas (Gmail y Calendar)
 - [ ] Conectar Gmail como herramienta (leer / redactar / enviar con confirmación)
 - [ ] Conectar Calendar como herramienta (crear / consultar eventos)
 - [ ] Capa de confirmación explícita antes de acciones irreversibles (enviar correo, crear evento)
 - **Criterio de éxito:** "agéndame reunión mañana 3pm" crea el evento real sin errores
+
+### Fase 5B — Lectura de notificaciones bancarias por correo (seguimiento de gastos)
+Perú aún no tiene Open Banking operativo (la SBS recién publicó su hoja de ruta, con estándares
+técnicos previstos para 2026 y adopción masiva para 2027-2028) — conectar bancos directamente no es
+viable todavía. La alternativa realista mientras tanto: la mayoría de bancos peruanos mandan un
+correo por cada movimiento, y ya se tiene acceso a Gmail desde esta misma fase.
+- [ ] Detectar automáticamente correos de notificación de movimientos bancarios (según los bancos
+      que use Hans)
+- [ ] Extraer monto, fecha, y descripción del movimiento desde el correo
+- [ ] Guardar cada movimiento en una tabla nueva (`asistente.movimientos_financieros`), con
+      categoría (si se puede inferir) y origen ("notificación bancaria" vs "registro manual")
+- **Criterio de éxito:** un gasto con tarjeta queda registrado en la base de datos sin que el
+  usuario tenga que decírselo manualmente
 
 ## Fase 6 — Voz (entrada y salida) ✅ COMPLETADA
 - [x] Transcripción de notas de voz de Telegram (Whisper de OpenAI) — nodo "If" detecta si el
@@ -136,7 +186,97 @@ y completó la Fase 4 después, en una sesión aparte. Solo queda la Fase 5.
 - [ ] `pg_cron` o cron de n8n: resumen diario 7am (Calendar + Gmail) sin que se le pida
 - [ ] Alertas ante correos marcados como urgentes
 - [ ] Feature flag `proactividad_activada` en `config`
-- **Criterio de éxito:** recibir el resumen matutino sin interacción previa
+- **Criterio de éxito:** recibir el resumen matutino sin interacción previa, confirmado con una
+  ejecución real (no solo revisar que el workflow exista)
+- **Nota (2026-08-21):** verificado en la base de datos que `proactividad_activada` sigue en
+  `false` — esta fase no se ha empezado. Si en algún momento se reporta como "completa" en otro
+  documento sin evidencia de una ejecución real (captura, log, mensaje recibido sin pedirlo), no
+  confiar en esa afirmación hasta confirmarla aquí.
+
+---
+
+## Fase 8 — Panel de control y alertas de riesgo
+Reutiliza toda la infraestructura ya construida (Supabase, cron de la Fase 7) para convertir los
+datos que el asistente ya guarda en insights accionables, no solo respuestas reactivas.
+- [ ] Consultas periódicas sobre MORAL Y DISCIPLINA: casos con plazo de resolución venciendo,
+      comparativas mes a mes por tipo de infracción
+- [ ] Consultas periódicas sobre ALQUILER: pagos pendientes o atrasados vs. el plazo habitual
+- [ ] Resumen semanal automático (ej. domingo en la noche): casos abiertos/cerrados, avance del
+      plan de estudio, estado financiero
+- [ ] Alertas puntuales cuando se detecta un patrón de riesgo (no solo el resumen periódico)
+- **Criterio de éxito:** recibir una alerta antes de que un plazo se venza, sin haber tenido que
+  revisar manualmente
+- **Depende de:** Fase 7 confirmada y funcionando (comparten el mismo mecanismo de cron)
+
+### Fase 8B — Asistente de finanzas personales
+Combina el registro automático de la Fase 5B (notificaciones bancarias) con registro manual
+conversacional, para dar una vista completa de ingresos, gastos y ahorro — sin depender de Open
+Banking, que en Perú aún no está disponible para uso real.
+- [ ] Registro manual por chat: "gasté 50 soles en el mercado" → se guarda en
+      `asistente.movimientos_financieros` (tipo: gasto, monto, categoría, fecha)
+- [ ] Registro de ingresos igual de simple: "percibí mi sueldo, 3500 soles"
+- [ ] **Método de porcentajes por defecto: regla 50/30/20** (Elizabeth Warren) — al registrar un
+      ingreso, el asistente calcula automáticamente cuánto corresponde a cada bloque:
+        - 50% Necesidades (alquiler, comida, servicios, transporte, salud)
+        - 30% Deseos (ocio, salidas, suscripciones, compras no esenciales)
+        - 20% Ahorro/inversión
+      Los porcentajes son ajustables por el usuario — se guardan en `config`
+- [ ] Cada gasto registrado se clasifica automáticamente en una de las 3 categorías
+- [ ] El asistente lleva el acumulado de cada categoría en tiempo real durante el mes, y avisa
+      cuando un registro nuevo se acerca o supera el límite de su categoría
+- [ ] Resumen de fin de mes automático: total percibido, total gastado por categoría vs. lo que
+      tocaba según la regla, balance final, comparado con el mes anterior
+- [ ] El usuario puede definir metas propias dentro del bloque de ahorro
+- **Nota importante:** el asistente aplica el método de porcentajes y las metas que el propio Hans
+  define o acepta (50/30/20 es el punto de partida sugerido, no una imposición) — no genera
+  recomendaciones financieras nuevas por cuenta propia ni decide con criterio autónomo
+- **Criterio de éxito:** a fin de mes, recibir sin pedirlo un resumen de cuánto se percibió, el
+  desglose real gastado en cada bloque comparado contra lo que correspondía, y si se cumplió o no
+  la meta de ahorro
+- **Depende de:** Fase 5 (Gmail) para la parte automática de notificaciones bancarias — el registro
+  manual se puede construir sin esperar eso
+
+## Fase 9 — Respaldos automáticos
+Seguridad de la infraestructura crítica que ya sostiene años de memoria, casos y conocimiento.
+- [ ] Backup periódico automático de la base de datos de Supabase (proyecto `asistente-ia`) a un
+      almacenamiento externo (ej. otro bucket, Google Drive, o S3)
+- [ ] Backup periódico del vault de Obsidian completo (más allá de la sincronización de Drive, un
+      respaldo versionado aparte)
+- [ ] Verificación automática de que el último backup se realizó correctamente (alerta si falla)
+- [ ] Documentar el proceso de restauración (probarlo al menos una vez, no solo tenerlo en teoría)
+- **Criterio de éxito:** simular una pérdida de datos y poder restaurar todo sin ayuda externa
+
+## Fase 10 — Domótica (control del hogar) — PAUSADA, depende de comprar dispositivos
+- [ ] Elegir dispositivos smart home (enchufes/interruptores inteligentes)
+- [ ] Instalar y configurar Home Assistant (control total vía API sin depender de integraciones de
+      terceros)
+- [ ] Conectar Home Assistant como herramienta adicional del agente en n8n, mismo patrón "tool use"
+      de la Fase 4/5 — el agente decide cuándo usar la herramienta `control_domotica` según la
+      intención del mensaje
+- **Criterio de éxito:** "apaga las luces de la sala" ejecuta la acción real y confirma por Telegram
+- **Bloqueo:** requiere que Hans actualice su casa con dispositivos smart home primero
+
+---
+
+## Apéndice — Multi-tenant (versión para otros usuarios) — FUERA DE ALCANCE, NO SE CONSTRUYE
+Idea guardada para más adelante: convertir el asistente personal en una plataforma donde cada
+usuario tenga su propio espacio aislado (su propio vault, su propio Google, su propia memoria), en
+vez de que todos compartan el vault y las cuentas de Hans.
+
+Se documenta aquí solo como referencia para no perder la idea — **no se construye hasta que todas
+las fases anteriores estén completas y estables**, y solo si Hans decide retomarla explícitamente,
+porque es un cambio de alcance grande (de "asistente personal" a "producto SaaS").
+- [ ] Todas las tablas del esquema `asistente` necesitarían columna `usuario_id`, con RLS real por
+      usuario (no solo `service_role`) en vez de una sola base de conocimiento compartida
+- [ ] Flujo de OAuth propio: cada usuario conecta su Google (Drive, Gmail, Calendar)
+- [ ] Registrar una app en Google Cloud Console para habilitar el flujo OAuth multi-usuario
+- [ ] Proceso de onboarding: cada usuario nuevo conecta su cuenta y su vault la primera vez que le
+      escribe al bot
+- [ ] Definir modelo de costos: cobrar suscripción, o que cada usuario use su propia API key
+- [ ] Decidir aislamiento de infraestructura: un solo proyecto Supabase con `usuario_id` vs. un
+      proyecto por cliente
+- **Nota de seguridad:** hasta que esta fase se implemente, el vault y las herramientas de Hans
+  (Gmail, Calendar, escritura) NUNCA deben exponerse a otros `canal_id` que no sean el suyo
 
 ---
 
@@ -144,5 +284,6 @@ y completó la Fase 4 después, en una sesión aparte. Solo queda la Fase 5.
 1. **Ningún cambio de schema sin migración versionada** — todo pasa por `supabase/migrations`
 2. **Ningún cambio a producción sin tests pgTAP en verde** — el CI bloquea el merge si fallan
 3. **Separación de responsabilidades** — memoria episódica ≠ conocimiento del vault ≠ datos de negocio (ALQUILER, MORAL Y DISCIPLINA)
-4. **Auditoría total** — toda acción del agente queda registrada en `herramientas_ejecutadas`
+4. **Auditoría total** — toda acción del agente debería quedar registrada en `herramientas_ejecutadas`; mientras esa tabla siga vacía, documentar claramente en este archivo qué patrón se usó en su lugar
 5. **Feature flags antes que hardcode** — cualquier módulo nuevo (voz, proactividad) se activa vía `config`, no editando código
+6. **No dar por completada una fase sin evidencia verificable** — confirmar con datos reales (SQL, capturas de uso real, ejecución real), no solo con la afirmación de que "ya funciona"

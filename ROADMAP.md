@@ -41,6 +41,19 @@ en una sola llamada (posiblemente moviendo la generación del embedding a una fu
 con `pg_net`, para que el RPC `buscar_vault`/`buscar_memoria` haga todo internamente y la
 herramienta del agente sea una sola petición HTTP sin pasar por otro workflow de n8n.
 
+**Registro de pruebas reales (2026-08-21, sesión de cierre), confirmando el patrón intermitente:**
+- "¿Qué es el Tribunal de Disciplina Policial?" → ✅ Buscar Vault funcionó, trajo contenido real y
+  específico de la nota `06 Tribunal de Disciplina Policial y Jurisprudencia.md` (ley 30714,
+  dependencia del Ministro del Interior, distinción graves/muy graves, links de mininter.gob.pe).
+- "¿Cuál es mi color favorito?" → ✅ Buscar Memoria funcionó ("azul", dato correcto).
+- "¿Qué evento agendé para mañana?" → ✅ Buscar Memoria funcionó, listó los 2 eventos "Prueba"
+  creados hoy con horas correctas.
+- Pregunta de vault repetida en la misma sesión → ❌ Buscar Vault falló (mismo error de siempre),
+  pero el agente respondió igual sin romper la conversación.
+- **Conclusión confirmada:** cuando las herramientas funcionan, traen datos reales y precisos —
+  el problema es puramente de fiabilidad/intermitencia de la plataforma, no de la lógica ni de los
+  datos en sí.
+
 ## Ingesta Vault migrada a Google Drive (2026-08-21) ✅
 
 El workflow "Asistente IA - Ingesta Vault" ya no depende del PC — se reemplazó la lectura de

@@ -5,6 +5,47 @@ Estado general: **Fases 1, 2, 3, 4 y 6 completadas** ✅ (falta Fase 5: Gmail/Ca
 **Nota de orden:** se saltó la Fase 4 el primer día para llegar directo a voz (Fase 6). Se retomó
 y completó la Fase 4 después, en una sesión aparte. Solo queda la Fase 5.
 
+## Migración de infraestructura: n8n local (Docker) → n8n Cloud (2026-08-21)
+
+**Por qué:** correr n8n localmente en Docker Desktop bloqueaba/ahogaba otras aplicaciones del PC
+al ejecutarse — problema real de recursos, no solo molestia. Se evaluó primero Oracle Cloud Always
+Free (gratis para siempre) para self-host en la nube, pero la forma `VM.Standard.A1.Flex` (la
+gratis buena, 4 OCPU/24GB) no tenía capacidad disponible en la región Santiago ("Out of capacity"),
+error común y persistente de Oracle en regiones chicas. Se decidió pagar **n8n Cloud** (~$20+/mes)
+en su lugar, priorizando dejar de depender del PC/Docker ya mismo sobre seguir gratis.
+
+- [x] Cuenta n8n Cloud creada (instancia `monarcax1`, plan con 2500 ejecuciones/mes)
+- [x] Los 4 workflows exportados como JSON desde n8n local e importados a n8n Cloud:
+      `Asistente IA - Fase 4`, `Asistente IA - Ingesta Vault`, `Tool - Buscar Vault`,
+      `Tool - Buscar Memoria`
+- [x] Las 6 credenciales recreadas en n8n Cloud (no se exportan valores secretos, hay que
+      reingresarlos): Supabase (2 credenciales Header Auth — `SUPABESE SEC` para el header
+      `Authorization: Bearer <service_role JWT>`, más el header `apikey` con la clave publishable
+      puesto como texto plano en cada nodo, no como credencial separada), Voyage AI (`VOYAGE IA`),
+      OpenAI (`OnpenIA`), ElevenLabs (`ElevenLabs`), Anthropic (credencial nativa), Telegram
+      (credencial nativa)
+- [x] Los nodos "Call 'Tool - Buscar Vault'"/"Call 'Tool - Buscar Memoria'" del AI Agent
+      conservaron la referencia al sub-workflow correcto tras la importación (no hubo que
+      reasignarlos, a diferencia de lo que se temía)
+- [x] **Bug encontrado en la migración:** varios nodos HTTP Request quedaron con la credencial
+      equivocada en el desplegable "Header Auth" tras reasignar manualmente las 6 credenciales
+      nuevas (ej. "ObtenerSesion" apuntando a la credencial de ElevenLabs en vez de la de
+      Supabase) — daba el mismo error `permission denied for schema asistente` (42501) que ya
+      había aparecido antes en la sesión local, pero esta vez la causa era credencial mal
+      asignada, no clave incorrecta. Lección: al migrar/reasignar muchas credenciales a mano,
+      revisar nodo por nodo cuál quedó seleccionada, no asumir que la reasignación fue correcta
+      solo porque no hay error de "sin credencial".
+- [x] Webhook de Telegram ahora lo maneja n8n Cloud directamente — **ya no se necesita
+      Cloudflare Tunnel** ni mantener la URL actualizada cada vez que se reinicia algo
+- [x] Probado end-to-end en texto y voz sobre n8n Cloud — funcionando
+- [ ] **Pendiente:** el workflow "Asistente IA - Ingesta Vault" tiene el nodo "Leer archivos del
+      vault" leyendo de una ruta local del PC (`C:\ObsidianVault`), que no existe en la nube —
+      hay que reemplazarlo por un nodo de Google Drive (API ya habilitada en Google Cloud Console
+      el mismo día, ver Fase 5) para que la ingesta también funcione sin depender del PC.
+- **Nota:** la VCN creada en Oracle Cloud (`vcn-asistente`, región Santiago) quedó sin usar — no
+  genera costo, se puede borrar o dejar como referencia si se quiere retomar el self-hosting
+  gratis más adelante.
+
 ---
 
 ## Fase 0 — Infraestructura base ✅ COMPLETADA

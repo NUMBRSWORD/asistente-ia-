@@ -1,9 +1,15 @@
 # Roadmap — Asistente IA Personal
 
-Estado general: **Fases 1, 2, 3, 4 y 6 completadas** ✅ (falta Fase 5: Gmail/Calendar)
+Estado general: **Fases 1, 2, 3, 4, 5 y 6 completadas** ✅ — roadmap original terminado
 
 **Nota de orden:** se saltó la Fase 4 el primer día para llegar directo a voz (Fase 6). Se retomó
-y completó la Fase 4 después, en una sesión aparte. Solo queda la Fase 5.
+y completó la Fase 4 en una sesión aparte, y la Fase 5 (Gmail/Calendar/Drive/Tasks/Sheets/Contacts)
+el mismo día que la migración a n8n Cloud.
+
+**Pendiente aparte, no es parte del roadmap original:** el workflow "Asistente IA - Ingesta Vault"
+sigue leyendo el vault de una carpeta local del PC (`C:\ObsidianVault`), que no existe desde n8n
+Cloud — hay que reemplazar el nodo "Leer archivos del vault" por uno de Google Drive (API ya
+habilitada y credencial ya conectada hoy) para que la ingesta funcione sin depender del PC.
 
 ## Migración de infraestructura: n8n local (Docker) → n8n Cloud (2026-08-21)
 
@@ -182,11 +188,60 @@ Claude.ai puede leer ese mismo vault vía el conector de Google Drive.
 - **Criterio de éxito:** registrar algo en el bot por Telegram, y en la misma tarde poder pedirle a
   Claude.ai que use esa misma información sin tener que pegarla manualmente
 
-## Fase 5 — Acciones externas (Gmail y Calendar)
-- [ ] Conectar Gmail como herramienta (leer / redactar / enviar con confirmación)
-- [ ] Conectar Calendar como herramienta (crear / consultar eventos)
-- [ ] Capa de confirmación explícita antes de acciones irreversibles (enviar correo, crear evento)
-- **Criterio de éxito:** "agéndame reunión mañana 3pm" crea el evento real sin errores
+## Fase 5 — Acciones externas (Gmail, Calendar, Drive, Tasks, Sheets, Contacts) ✅ COMPLETADA (2026-08-21)
+- [x] Proyecto `asistente-ia-personal` en Google Cloud Console con las APIs de Gmail, Calendar,
+      Drive, Tasks, Sheets y People habilitadas (gratis, no requieren facturación activada — a
+      diferencia de Google Maps, que sí la pide).
+- [x] **Se descartó crear un cliente OAuth manual en Google Cloud Console** (URIs de redirección,
+      pantalla de consentimiento, etc.) — n8n Cloud tiene su propio sistema **"Managed OAuth2"**
+      que conecta la cuenta de Google con un clic, sin configurar nada del lado de Google. Mucho
+      más simple que el flujo OAuth clásico.
+- [x] 6 credenciales creadas en n8n Cloud (Managed OAuth2): Gmail, Google Calendar, Google Drive,
+      Google Tasks, Google Sheets, Google Contacts — todas sobre la cuenta personal de Gmail.
+- [x] 6 herramientas conectadas al **"AI Agent"** de "Asistente IA - Fase 4":
+      - **Gmail** — implementado con el patrón **"Send and Wait" (Human-in-the-loop)**: el agente
+        no envía el correo directo, primero manda un correo de aprobación a
+        `hanshidalgo98@gmail.com` pidiendo confirmar, y solo si se aprueba corre una segunda
+        herramienta Gmail (Resource: Message, Operation: Send) con `To`/`Subject`/`Message` vía
+        `$fromAI(...)`.
+      - **Google Calendar** — crear eventos (Resource: Event, Operation: Create). El campo
+        `Calendar` se dejó **fijo** al correo del usuario en vez de `$fromAI` (el modelo se
+        equivocaba adivinando el ID y tiraba error "problema con el calendario 'primary'"). Los
+        campos `Start`/`End` sí usan `$fromAI` (formato ISO 8601). El título del evento requiere
+        agregar manualmente el campo **`Summary`** en "Additional Fields" — no viene visible por
+        defecto y sin él el evento se crea pero como "(Sin título)".
+      - **Google Tasks** — crear tareas (`TaskList Name or ID` fijo a "My Tasks", `Title` vía
+        `$fromAI`).
+      - **Google Sheets** — leer filas (`Get Row(s)`), documento/hoja definidos por el modelo.
+      - **Google Drive** — subir archivos (`File Name` vía `$fromAI`).
+      - **Google Contacts** — crear contactos.
+- [x] Capa de confirmación explícita: se agregó una instrucción al **System Message** del agente
+      para que, antes de cualquier acción irreversible (crear evento/tarea, subir archivo, agregar
+      contacto, modificar hoja), explique la acción y espere que el usuario responda "sí" o
+      "confirmo" — probado end-to-end, el agente sí pide confirmación y sí espera la respuesta.
+- [x] **Bug de fecha encontrado y corregido:** el agente calculaba mal fechas relativas ("mañana"
+      salía como julio 2025 en vez de la fecha real) a pesar de tener `{{ $now.toISO() }}` en el
+      System Message — el modelo lo estaba ignorando. Se resolvió reforzando la fecha también en
+      el **"Prompt (User Message)"** (no solo en el system message), anteponiendo
+      `[Fecha y hora actual: {{ $now.toISO() }} (Perú, UTC-5)]` al mensaje del usuario en cada
+      turno — mucho más difícil de ignorar por el modelo que solo tenerlo en el prompt de sistema.
+- [x] **Bug de memoria de corto plazo encontrado y corregido:** al responder "sí" para confirmar
+      una acción, el agente respondía "no tengo contexto de una pregunta previa" — no tenía
+      memoria de conversación automática (solo memoria vía búsqueda activa por la tool
+      "Buscar memoria", que no se disparaba para algo tan inmediato como confirmar el turno
+      anterior). Se conectó un nodo **"Simple Memory"** (Window Buffer Memory) al slot "Memory"
+      del AI Agent, con `Session ID` = `{{ $('ObtenerSesion').item.json.sesion_id }}` (definido
+      manualmente, no "Connected Chat Trigger Node" — esa opción no aplica porque el trigger real
+      es Telegram, no el Chat Trigger nativo de n8n) y ventana de contexto de 5 mensajes.
+- [x] **Bug de items duplicados encontrado y corregido (afecta también a Fase 2/6):** el nodo
+      "Guardar en memoria_episodica1" procesa 2 items (fila de usuario + fila de asistente), y esa
+      cantidad se propagaba a los nodos de respuesta después ("If1", "Responder en voz/Telegram"),
+      causando que el bot mandara la respuesta duplicada. Se agregó un nodo **"Limit"**
+      (Max Items: 1) entre "Guardar en memoria_episodica1" e "If1" para colapsar de vuelta a 1
+      item antes de responder.
+- **Criterio de éxito cumplido:** "agéndame una reunión mañana a las 2pm que se llame 'Prueba'" →
+  el agente confirmó los detalles con la fecha correcta → el usuario respondió "sí" → el agente
+  recordó el contexto y creó el evento real en Google Calendar con el título correcto, sin errores.
 
 ### Fase 5B — Lectura de notificaciones bancarias por correo (seguimiento de gastos)
 Perú aún no tiene Open Banking operativo (la SBS recién publicó su hoja de ruta, con estándares

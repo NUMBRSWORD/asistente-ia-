@@ -37,14 +37,22 @@ y completó la Fase 4 después, en una sesión aparte. Solo queda la Fase 5.
 - **Nota técnica:** el umbral de similitud de `buscar_memoria`/`buscar_vault` se bajó de 0.7 a 0.4 —
   0.7 era demasiado estricto para preguntas cortas cotidianas (ej. "mi color favorito" vs el mensaje
   original con el dato dio 0.59 de similitud y se descartaba). Ajustar si hay demasiado ruido/pocos recuerdos.
-- **Deuda técnica verificada (2026-08-21):** existe la función `asistente.guardar_memoria()` (con
-  lógica real de deduplicación: marca `vigente = false` los recuerdos del usuario muy parecidos
-  antes de insertar uno nuevo), pero el nodo real "Guardar en memoria_episodica1" **no la llama** —
-  hace un INSERT directo en bloque (array de 2 filas: usuario + asistente) por `/rest/v1/memoria_episodica`,
-  sin pasar por la RPC. Resultado: la deduplicación existe en la base de datos pero está inactiva en
-  producción, los recuerdos contradictorios se acumulan sin invalidarse. Pendiente decidir: reescribir
-  el nodo para llamar la RPC (una llamada por fila, ya no en bloque), o aceptar el INSERT directo y
-  borrar la función si no se va a usar.
+- **Deuda técnica encontrada y cerrada (2026-08-21):** se detectó que el nodo "Guardar en
+  memoria_episodica1" no llamaba a `asistente.guardar_memoria()` — hacía un INSERT directo en
+  bloque (array de 2 filas) por `/rest/v1/memoria_episodica`, sin pasar por la RPC, así que la
+  deduplicación nunca se ejecutaba. Se corrigió: se agregó un nodo **Code** ("Code in JavaScript")
+  entre "GenerarEmbeddingMensaje1" y "Guardar en memoria_episodica1" que separa el turno en 2 items
+  (usuario / asistente), y el HTTP Request ahora llama `POST /rest/v1/rpc/guardar_memoria` una vez
+  por item (con `Response Format: Text` en Options, porque el RPC devuelve un `uuid` escalar que
+  n8n no reconoce como JSON válido por defecto).
+- **Segundo bug encontrado en el camino:** `guardar_memoria()` solo invalidaba mensajes viejos con
+  `rol = 'usuario'` — las respuestas viejas del propio asistente sobre el mismo dato (ej. un resumen
+  de perfil que decía "Color favorito: Plomo") nunca se invalidaban al corregir el dato, y el agente
+  las seguía citando junto con la corrección más reciente, contradiciéndose. Corregido en la
+  migración `011_guardar_memoria_invalida_respuestas_asistente.sql`: ahora invalida cualquier
+  recuerdo parecido sin importar el rol. También se limpiaron manualmente 9 filas viejas ya
+  contaminadas con el dato incorrecto (`vigente = false`, sin migración porque depende del
+  contenido textual de filas existentes, no del schema).
 
 ## Fase 3 — Vault de Obsidian como RAG separado ✅ COMPLETADA
 - [x] Script/flujo de ingesta: lee `.md` (copia local en `C:\ObsidianVault`, sincronizada desde

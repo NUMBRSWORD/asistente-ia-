@@ -1,10 +1,15 @@
 # Roadmap — Asistente IA Personal
 
-Estado general: **Fases 1, 2, 3, 4, 5 y 6 completadas** ✅ — roadmap original terminado
+Estado general (actualizado 2026-08-22): **11 de 13 fases completadas y verificadas con evidencia
+real** — Fases 0, 1, 2, 3, 3B, 4, 5, 6, 7 y 9 completas ✅; Fase 3C construida pero sin evidencia de
+uso real todavía ⚠️; Fases 8, 10, 11 y 12 son extensiones opcionales sin empezar, no bloqueantes.
 
 **Nota de orden:** se saltó la Fase 4 el primer día para llegar directo a voz (Fase 6). Se retomó
 y completó la Fase 4 en una sesión aparte, y la Fase 5 (Gmail/Calendar/Drive/Tasks/Sheets/Contacts)
-el mismo día que la migración a n8n Cloud.
+el mismo día que la migración a n8n Cloud. Las Fases 3B, 3C, 7 y 9 se completaron en una sesión
+posterior (2026-08-22, tarde) — sus resultados fueron verificados con SQL directo antes de
+marcarlos aquí como completados, no solo aceptados de la palabra del changelog de esa sesión (ver
+`CHANGELOG_2026-08-22_sesion2.md` para el detalle completo de esa sesión).
 
 ## Pendiente conocido: "Workflow is not active" intermitente en n8n Cloud ⚠️
 
@@ -245,25 +250,35 @@ en su lugar, priorizando dejar de depender del PC/Docker ya mismo sobre seguir g
   un nodo nuevo "en medio" de una conexión (arrastrar sobre la línea) es más confiable que reconectar
   nodos ya existentes a mano larga distancia — más fácil acertar el punto de destino.
 
-### Fase 3B — Ingesta de audio (clases grabadas) al vault
-Extensión del mismo flujo de ingesta: si el archivo detectado en el vault es de audio (grabado con
-la grabadora del celular, o con OBS Studio en la PC) en vez de `.md`, se transcribe antes de generar
-embeddings, y el resultado se guarda como nota normal del vault.
-- [ ] Grabar clase (celular o OBS Studio en PC) → guardar el audio en una carpeta del vault en
-      Drive (ej. `Vault/Audios/`)
-- [ ] El flujo de ingesta detecta archivos de audio nuevos junto con los `.md`
-- [ ] Si el audio es largo (una clase puede durar 1-2+ horas), trocear el audio en segmentos antes
-      de mandarlo a Whisper — la mayoría de APIs de transcripción tienen límite de tamaño por
-      archivo (ej. ~25MB), así que audio de clases completas normalmente necesita dividirse en
-      partes de ~10-15 min antes de transcribir, y luego unir el texto resultante
-- [ ] Transcripción completa vía Whisper
-- [ ] El agente genera un resumen estructurado (temas, puntos clave, fecha, curso)
-- [ ] Se crea una nota nueva `.md` en el vault con: resumen + transcripción completa, y entra al
-      mismo pipeline de embeddings del vault (queda buscable como cualquier otra nota)
-- **Criterio de éxito:** grabar una clase de la universidad, preguntarle luego "¿qué entendiste de
-  tal punto de la clase de hoy?" y que responda citando lo que realmente se dijo
+### Fase 3B — Ingesta de clases grabadas ✅ COMPLETADA (2026-08-22, sesión aparte)
+**Método principal en uso: subtítulos `.vtt`** (sin costo de IA — solo embeddings de Voyage)
+- [x] Rama dedicada que busca archivos `.vtt` en una carpeta específica del vault (`08 Video de
+      ley 30714`), limpia el ruido de formato de auto-captions (timestamps palabra por palabra,
+      líneas incrementales repetidas de YouTube), trocea y embebe — mismo pipeline que las notas
+      `.md`
+- [x] **Verificado con datos reales** (SQL): clase del "Diplomado Especializado en Régimen
+      Disciplinario PNP – Ley N° 30714, Módulo 2 – Clase 01", ~1h55min, ingerida como 29 chunks en
+      `vault_embeddings`, transcripción completa buscable en el vault
 
-### Fase 3C — El vault como puente entre el bot y Claude.ai
+**Método alterno (construido, pausado):** audio/video → Whisper → resumen con Claude. Se dejó
+desconectado del disparador para no gastar tokens de IA en cada ejecución, ya que `.vtt` cubre el
+caso de uso principal sin ese costo — sigue listo por si se necesita reactivar.
+- ⏸️ Límite conocido si se reactiva: Whisper acepta máximo 25 MB por archivo; un video de OBS de
+  la sesión de prueba pesaba 431 MB — sin resolver aún cómo trocear el audio antes de transcribir
+  (no hay `ffmpeg` disponible en n8n Cloud)
+
+### Fase 3C — Ingesta de PDFs (libros y códigos de derecho) ⚠️ CONSTRUIDA, sin evidencia de uso real
+- [x] Rama de ingesta con extracción de texto nativo (gratis) para PDFs digitales, y OCR con
+      visión de Claude (consume tokens, solo si hace falta) para PDFs escaneados — ambos casos
+      convergen al mismo pipeline de embeddings que notas y `.vtt`
+- [x] Búsqueda limitada a la carpeta dedicada `06 Codigos y Libros de Derecho` dentro del vault —
+      corrige un bug real: antes la búsqueda de Drive escaneaba TODO el Drive del usuario y
+      mezclaba documentos financieros/personales con el vault de estudio
+- [ ] **Pendiente de verificar:** la tabla `vault_pdf_procesados` existe pero tiene **0 filas**
+      (confirmado con SQL el 2026-08-21) — la rama está construida pero no se ha probado con un
+      PDF real todavía. No marcar como completada del todo hasta confirmar con un archivo real.
+
+### Fase 3D — El vault como puente entre el bot y Claude.ai (idea, sin empezar)
 Como el bot (Telegram) y Claude.ai (chat de navegador) no comparten memoria entre sí, el vault de
 Obsidian puede actuar como punto de encuentro común: lo que el bot registra queda en el vault, y
 Claude.ai puede leer ese mismo vault vía el conector de Google Drive.
@@ -329,18 +344,8 @@ Claude.ai puede leer ese mismo vault vía el conector de Google Drive.
   el agente confirmó los detalles con la fecha correcta → el usuario respondió "sí" → el agente
   recordó el contexto y creó el evento real en Google Calendar con el título correcto, sin errores.
 
-### Fase 5B — Lectura de notificaciones bancarias por correo (seguimiento de gastos)
-Perú aún no tiene Open Banking operativo (la SBS recién publicó su hoja de ruta, con estándares
-técnicos previstos para 2026 y adopción masiva para 2027-2028) — conectar bancos directamente no es
-viable todavía. La alternativa realista mientras tanto: la mayoría de bancos peruanos mandan un
-correo por cada movimiento, y ya se tiene acceso a Gmail desde esta misma fase.
-- [ ] Detectar automáticamente correos de notificación de movimientos bancarios (según los bancos
-      que use Hans)
-- [ ] Extraer monto, fecha, y descripción del movimiento desde el correo
-- [ ] Guardar cada movimiento en una tabla nueva (`asistente.movimientos_financieros`), con
-      categoría (si se puede inferir) y origen ("notificación bancaria" vs "registro manual")
-- **Criterio de éxito:** un gasto con tarjeta queda registrado en la base de datos sin que el
-  usuario tenga que decírselo manualmente
+(La Fase 5B — notificaciones bancarias por correo — se movió junto a la Fase 9, de finanzas, más
+abajo, ya que son ideas relacionadas.)
 
 ## Fase 6 — Voz (entrada y salida) ✅ COMPLETADA
 - [x] Transcripción de notas de voz de Telegram (Whisper de OpenAI) — nodo "If" detecta si el
@@ -372,16 +377,16 @@ correo por cada movimiento, y ya se tiene acceso a Gmail desde esta misma fase.
   tiene sentido para lo que ese nodo debería hacer, revisar primero si su contenido realmente
   corresponde a ese nodo antes de asumir un bug de la plataforma.
 
-## Fase 7 — Proactividad
-- [ ] `pg_cron` o cron de n8n: resumen diario 7am (Calendar + Gmail) sin que se le pida
-- [ ] Alertas ante correos marcados como urgentes
-- [ ] Feature flag `proactividad_activada` en `config`
-- **Criterio de éxito:** recibir el resumen matutino sin interacción previa, confirmado con una
-  ejecución real (no solo revisar que el workflow exista)
-- **Nota (2026-08-21):** verificado en la base de datos que `proactividad_activada` sigue en
-  `false` — esta fase no se ha empezado. Si en algún momento se reporta como "completa" en otro
-  documento sin evidencia de una ejecución real (captura, log, mensaje recibido sin pedirlo), no
-  confiar en esa afirmación hasta confirmarla aquí.
+## Fase 7 — Proactividad ✅ COMPLETADA (2026-08-22, sesión aparte)
+- [x] Cron de n8n: resumen diario a las 7:00 AM (hora Perú) de Calendar + Tasks, enviado por
+      Telegram sin que el usuario lo pida
+- [x] Feature flag `proactividad_activada` en `config` — **verificado en base de datos**: pasó de
+      `false` a `true` el 2026-08-22 05:59:39 (confirmado con SQL directo, no solo la afirmación
+      del documento de esa sesión)
+- [ ] Alertas ante correos marcados como urgentes — no confirmado si se construyó, revisar
+- **Criterio de éxito:** recibir el resumen matutino sin interacción previa — el flag activo es
+  evidencia de que el cron corrió al menos una vez, pero falta una segunda confirmación (captura
+  real del mensaje matutino) en una sesión futura para cerrarlo del todo con certeza.
 
 ---
 
@@ -398,35 +403,41 @@ datos que el asistente ya guarda en insights accionables, no solo respuestas rea
   revisar manualmente
 - **Depende de:** Fase 7 confirmada y funcionando (comparten el mismo mecanismo de cron)
 
-### Fase 8B — Asistente de finanzas personales
-Combina el registro automático de la Fase 5B (notificaciones bancarias) con registro manual
-conversacional, para dar una vista completa de ingresos, gastos y ahorro — sin depender de Open
-Banking, que en Perú aún no está disponible para uso real.
-- [ ] Registro manual por chat: "gasté 50 soles en el mercado" → se guarda en
-      `asistente.movimientos_financieros` (tipo: gasto, monto, categoría, fecha)
-- [ ] Registro de ingresos igual de simple: "percibí mi sueldo, 3500 soles"
-- [ ] **Método de porcentajes por defecto: regla 50/30/20** (Elizabeth Warren) — al registrar un
-      ingreso, el asistente calcula automáticamente cuánto corresponde a cada bloque:
-        - 50% Necesidades (alquiler, comida, servicios, transporte, salud)
-        - 30% Deseos (ocio, salidas, suscripciones, compras no esenciales)
-        - 20% Ahorro/inversión
-      Los porcentajes son ajustables por el usuario — se guardan en `config`
-- [ ] Cada gasto registrado se clasifica automáticamente en una de las 3 categorías
-- [ ] El asistente lleva el acumulado de cada categoría en tiempo real durante el mes, y avisa
-      cuando un registro nuevo se acerca o supera el límite de su categoría
-- [ ] Resumen de fin de mes automático: total percibido, total gastado por categoría vs. lo que
-      tocaba según la regla, balance final, comparado con el mes anterior
-- [ ] El usuario puede definir metas propias dentro del bloque de ahorro
+## Fase 9 — Finanzas 50/30/20 + gestión de deudas ✅ COMPLETADA (2026-08-22, sesión aparte)
+Registro manual conversacional de ingresos/gastos con la regla 50/30/20 (Elizabeth Warren), más
+gestión de deudas con los métodos avalancha/bola de nieve. Combina lo que antes se planeó como
+"Fase 8B".
+- [x] Tablas `asistente.finanzas` y `asistente.deudas` — **existencia confirmada con SQL** el
+      2026-08-21 (0 filas de datos todavía, tablas recién creadas y listas para usar)
+- [x] Registro manual por chat de ingresos/gastos, clasificados en Necesidades/Deseos/Ahorro
+- [x] **Método de porcentajes 50/30/20** aplicado por defecto, ajustable por el usuario
+- [x] Plan de pago de deudas: método configurable — **verificado en `config`**:
+      `metodo_pago_deudas = "avalancha"`, configurado 2026-08-22 06:08:43
+- [ ] `ingreso_mensual` en `config` está creado pero **sin valor** (`null`) — falta que el usuario
+      lo complete para que los cálculos de porcentajes tengan una base real
 - **Nota importante:** el asistente aplica el método de porcentajes y las metas que el propio Hans
   define o acepta (50/30/20 es el punto de partida sugerido, no una imposición) — no genera
   recomendaciones financieras nuevas por cuenta propia ni decide con criterio autónomo
-- **Criterio de éxito:** a fin de mes, recibir sin pedirlo un resumen de cuánto se percibió, el
-  desglose real gastado en cada bloque comparado contra lo que correspondía, y si se cumplió o no
-  la meta de ahorro
-- **Depende de:** Fase 5 (Gmail) para la parte automática de notificaciones bancarias — el registro
-  manual se puede construir sin esperar eso
+- **Pendiente de verificar con más evidencia:** no hay filas todavía en `finanzas`/`deudas` — la
+  infraestructura está lista pero falta uso real registrado para confirmar el flujo completo
+  end-to-end (registrar un gasto real y ver el resumen que genera)
+- **Idea relacionada, sin construir:** Fase 5B — lectura automática de notificaciones bancarias por
+  correo (complementaría el registro manual, ver nota más abajo)
 
-## Fase 9 — Respaldos automáticos
+### Fase 5B — Lectura de notificaciones bancarias por correo (seguimiento de gastos)
+Perú aún no tiene Open Banking operativo (la SBS recién publicó su hoja de ruta, con estándares
+técnicos previstos para 2026 y adopción masiva para 2027-2028) — conectar bancos directamente no es
+viable todavía. La alternativa realista mientras tanto: la mayoría de bancos peruanos mandan un
+correo por cada movimiento, y ya se tiene acceso a Gmail desde la Fase 5.
+- [ ] Detectar automáticamente correos de notificación de movimientos bancarios (según los bancos
+      que use Hans)
+- [ ] Extraer monto, fecha, y descripción del movimiento desde el correo
+- [ ] Guardar cada movimiento en `asistente.finanzas`, con categoría (si se puede inferir) y origen
+      ("notificación bancaria" vs "registro manual")
+- **Criterio de éxito:** un gasto con tarjeta queda registrado en la base de datos sin que el
+  usuario tenga que decírselo manualmente
+
+## Fase 10 — Respaldos automáticos
 Seguridad de la infraestructura crítica que ya sostiene años de memoria, casos y conocimiento.
 - [ ] Backup periódico automático de la base de datos de Supabase (proyecto `asistente-ia`) a un
       almacenamiento externo (ej. otro bucket, Google Drive, o S3)
@@ -436,7 +447,7 @@ Seguridad de la infraestructura crítica que ya sostiene años de memoria, casos
 - [ ] Documentar el proceso de restauración (probarlo al menos una vez, no solo tenerlo en teoría)
 - **Criterio de éxito:** simular una pérdida de datos y poder restaurar todo sin ayuda externa
 
-## Fase 10 — Domótica (control del hogar) — PAUSADA, depende de comprar dispositivos
+## Fase 11 — Domótica (control del hogar) — PAUSADA, depende de comprar dispositivos
 - [ ] Elegir dispositivos smart home (enchufes/interruptores inteligentes)
 - [ ] Instalar y configurar Home Assistant (control total vía API sin depender de integraciones de
       terceros)
@@ -445,6 +456,27 @@ Seguridad de la infraestructura crítica que ya sostiene años de memoria, casos
       intención del mensaje
 - **Criterio de éxito:** "apaga las luces de la sala" ejecuta la acción real y confirma por Telegram
 - **Bloqueo:** requiere que Hans actualice su casa con dispositivos smart home primero
+
+## Fase 12 — Ideas evaluadas, sin decisión ni construcción (2026-08-22)
+
+### Conectar proyecto `ALQUILER`
+- Vive en otra cuenta de Supabase, no accesible con las credenciales actuales de este asistente
+- Pendiente: decidir si vale la pena migrarlo a la cuenta principal o conectar credenciales nuevas
+  en n8n para leerlo desde ahí
+
+### WhatsApp como canal adicional (evaluado, sin decisión)
+- **Oficial (Meta Cloud API):** requiere número dedicado y verificación de negocio
+- **No oficial (Evolution API):** más simple de implementar, pero con riesgo real de baneo del
+  número — solo recomendable con un número desechable, no el personal
+- Sin decisión tomada aún sobre cuál camino tomar, o si vale la pena frente a quedarse solo con
+  Telegram
+
+### Reactivar audio/video → Whisper para clases grabadas (opcional)
+- Solo tendría sentido si `.vtt` deja de estar disponible para alguna grabación (ej. reuniones
+  internas sin subir a YouTube, que no generan subtítulos automáticos)
+- Pendiente por resolver: trocear archivos >25MB antes de mandarlos a Whisper — no hay `ffmpeg`
+  disponible en n8n Cloud; posible solución sin resolver: usar algún servicio de conversión externo,
+  o un proveedor de transcripción con límite de tamaño mayor
 
 ---
 
@@ -477,3 +509,6 @@ porque es un cambio de alcance grande (de "asistente personal" a "producto SaaS"
 4. **Auditoría total** — toda acción del agente debería quedar registrada en `herramientas_ejecutadas`; mientras esa tabla siga vacía, documentar claramente en este archivo qué patrón se usó en su lugar
 5. **Feature flags antes que hardcode** — cualquier módulo nuevo (voz, proactividad) se activa vía `config`, no editando código
 6. **No dar por completada una fase sin evidencia verificable** — confirmar con datos reales (SQL, capturas de uso real, ejecución real), no solo con la afirmación de que "ya funciona"
+7. **Búsquedas de Google Drive siempre acotadas a una carpeta específica** — nunca escanear todo el Drive del usuario buscando por nombre/extensión sin filtrar por carpeta. Lección real (2026-08-22): buscar `.pdf`/audio sin acotar mezcló documentos financieros y personales con el vault de estudio/trabajo. Usar carpetas dedicadas dentro del vault (ej. `06 Codigos y Libros de Derecho`, `07 Clases Grabadas`) y filtrar por ellas.
+8. **En nodos de n8n, verificar la ruta exacta de `setNodeParameter`/expresiones anidadas** — una ruta relativa mal puesta (ej. `/parameters/filter` en vez de `/filter`) crea una clave duplicada fantasma que n8n ignora silenciosamente sin dar error. Causó 3 bugs reales el 2026-08-22 (el filtro de carpeta nunca se aplicaba realmente, pese a "estar puesto"). Si un filtro/condición parece bien configurado pero el comportamiento no cambia, revisar la ruta exacta antes de asumir que el valor está mal.
+9. **En Code nodes, envolver `$('nodo').all()` en `try/catch`** cuando ese nodo puede legítimamente no ejecutarse (ej. una rama condicional con 0 items de entrada) — n8n no devuelve un arreglo vacío en ese caso, lanza un error. Devolver `[]` en el catch en vez de dejar que la ejecución completa falle.

@@ -11,6 +11,70 @@ posterior (2026-08-22, tarde) — sus resultados fueron verificados con SQL dire
 marcarlos aquí como completados, no solo aceptados de la palabra del changelog de esa sesión (ver
 `CHANGELOG_2026-08-22_sesion2.md` para el detalle completo de esa sesión).
 
+## Control de calidad (2026-08-22, sesión de auditoría) ✅
+
+Auditoría explícita pedida por Hans ("verifica todo lo que tienes que verificar como un control de
+calidad") sobre todo el proyecto, no solo sobre lo que llegó en el zip de la sesión 2. Todo lo
+listado abajo se confirmó con `execute_sql`/`get_advisors` reales, no con la palabra de ningún
+changelog.
+
+**1. 5 migraciones aplicadas a la base remota pero nunca subidas a git** — descubierto comparando
+`list_migrations` (remoto) contra `ls supabase/migrations/` (local). Reconstruidas desde el schema
+real de la base y committeadas: `006_guardar_memoria_dedup` (versión original, pre-011, para que el
+historial reproduzca el estado real en orden), `fase9_finanzas_50_30_20`, `fase9_gestion_deudas`,
+`fase3b_control_audios_procesados`, `fase3c_control_pdfs_procesados`. Cada archivo lleva una nota
+explícita de que no debe reaplicarse (el objeto ya existe en la base remota) — son solo para dejar
+el historial versionado correctamente.
+
+**2. RLS completamente desactivado en 4 tablas nuevas** (`finanzas`, `deudas`,
+`vault_audio_procesados`, `vault_pdf_procesados`) — encontrado con `get_advisors` (type: security).
+`finanzas` y `deudas` contienen datos financieros personales; sin RLS, cualquier rol con acceso a
+la tabla (no solo `service_role`) podría leerlas. Corregido y aplicado vía migración
+`012_seguridad_rls_y_search_path.sql` (RLS activado sin políticas, mismo patrón que el resto del
+esquema — solo `service_role` accede, por diseño).
+
+**3. 9 funciones con `search_path` mutable** (WARN de Supabase Advisors) — riesgo de secuestro de
+referencias sin calificar si algún rol pudiera crear objetos en un esquema anterior en el
+`search_path`. Corregido en la misma migración 012. Re-verificado con `get_advisors`: los 9 WARN
+desaparecieron, solo quedan los INFO esperados ("RLS activo sin políticas", por diseño) en las 10
+tablas del esquema.
+
+**4. Nota `.vtt` sin fila de control de ingesta** — `vault_embeddings` tiene 12 archivos únicos,
+pero `vault_ingesta_control` solo tiene 11 filas. El archivo faltante es la transcripción `.vtt` de
+la clase del Diplomado (Fase 3B). Causa probable: la rama de ingesta de `.vtt` (construida en la
+sesión aparte) escribe en `vault_embeddings` pero no en `vault_ingesta_control` — a diferencia de la
+rama de `.md`, que sí actualiza el control. **Efecto:** en la próxima corrida de ingesta, ese archivo
+se puede volver a procesar desde cero (gasto extra de Voyage) en vez de detectarse como ya
+ingerido. **No corregido todavía** — requiere revisar el nodo "Preparar/Actualizar control de
+ingesta" de la rama `.vtt` en n8n directamente (no soy autor de esa rama, construida en la otra
+sesión). Queda como pendiente concreto, no silencioso.
+
+**5. Dos flujos de ingesta del vault construidos por separado, nunca reconciliados** — el mío (lee
+`.md` en todo el Drive, con lista de exclusión) y el de la sesión 2 (lee `.vtt`/PDF en carpetas
+específicas: `06 Codigos y Libros de Derecho`, `08 Video de ley 30714`). Ambos viven en el mismo
+workflow "Asistente IA - Ingesta Vault" pero fueron diseñados en sesiones distintas sin revisar si
+se pisan entre sí (ej. si la búsqueda amplia de `.md` podría volver a traer un `.vtt` o `.pdf` si
+alguna vez cambia de extensión, o si corren en paralelo sin condición de carrera). No se encontró
+evidencia de datos duplicados o corruptos (`vault_embeddings` está limpio), pero **no se auditó el
+canvas del workflow línea por línea** — pendiente si se quiere cerrar con certeza total.
+
+**6. Sin tests pgTAP para lo nuevo** — `supabase/tests/` solo cubre lo de las Fases 0-3 (memoria,
+vault). Las funciones de Fase 9 (`registrar_gasto`, `resumen_finanzas`, `registrar_deuda`,
+`actualizar_saldo_deuda`, `plan_pago_deudas`) y las tablas de control de Fase 3B/3C no tienen
+cobertura — contradice el Principio #2 de este documento. No corregido esta sesión (fuera de
+alcance inmediato del pedido de Hans), pero queda registrado como deuda técnica real.
+
+**7. Duplicados sin limpiar:** los workflows originales `Tool - Buscar Vault` / `Tool - Buscar
+Memoria` (superados por las copias `...2`, ver sección de abajo) siguen existiendo en n8n Cloud,
+posiblemente todavía `Published` pero sin ninguna referencia activa. No confirmado si están
+borrados — revisar y borrar si siguen ahí, para no confundir cuál es la versión en uso.
+
+**Resumen:** 3 problemas de seguridad/versionado reales corregidos y verificados (migraciones
+faltantes, RLS, search_path). 4 hallazgos quedan documentados como pendientes concretos (fila de
+control faltante del `.vtt`, posible solape entre los 2 flujos de ingesta, falta de tests pgTAP,
+workflows duplicados sin confirmar borrado) — ninguno es silencioso, todos están en esta lista para
+retomar cuando Hans decida.
+
 ## Pendiente conocido: "Workflow is not active" intermitente en n8n Cloud ⚠️
 
 Los nodos **"Call 'Tool - Buscar Vault'"** y **"Call 'Tool - Buscar Memoria'"** (tipo
